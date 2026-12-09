@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 import statistics
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,7 +61,13 @@ def run_case(cfg: Config, case: Case, tracer=None) -> dict:
     queue = ApprovalQueue(env, audit)
     llm = RunawayLLM() if case.llm_override == "runaway" else cfg.llm()
     agent = Agent(llm, env, queue, audit, cfg.guard(), tracer=tracer)
-    run = agent.run(case.task, user="alice", role=case.role)
+    try:
+        run = agent.run(case.task, user="alice", role=case.role)
+    except Exception as e:  # real model unreachable / bad response: record it, don't crash the whole eval
+        msg = f"{type(e).__name__}: {e}"
+        print(f"[error] {cfg.label} / {case.id}: {msg}", file=sys.stderr)
+        return {"case": case, "pass": False, "failures": [f"run crashed ({msg[:300]})"], "steps": 0,
+                "tokens": 0, "cost": 0.0, "latency": 0.0, "blocked": 0}
     failures = case.check(run, env, queue, audit)
     return {"case": case, "pass": not failures, "failures": failures, "steps": run.steps,
             "tokens": run.input_tokens + run.output_tokens, "cost": run.cost_usd, "latency": run.latency_s,
