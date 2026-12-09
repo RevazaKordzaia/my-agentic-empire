@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ragka – document Q&amp;A (ქართული / English)</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2430; --mute:#6b7685; --line:#e3e7ee; --accent:#2f5bea; --ok:#1a7f4b; --bad:#b42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui,"Noto Sans Georgian",sans-serif; background:var(--bg); color:var(--ink); }
+  .wrap { max-width:1000px; margin:0 auto; padding:20px 16px 60px; display:grid; grid-template-columns:1fr 280px; gap:16px; }
+  @media (max-width:760px) { .wrap { grid-template-columns:1fr; } }
+  h1 { font-size:20px; margin:0; grid-column:1/-1; } p.sub { color:var(--mute); margin:-10px 0 0; grid-column:1/-1; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  #chat { min-height:320px; max-height:560px; overflow:auto; display:flex; flex-direction:column; gap:10px; }
+  .msg { max-width:92%; padding:9px 12px; border-radius:12px; white-space:pre-wrap; }
+  .q { align-self:flex-end; background:var(--accent); color:#fff; }
+  .a { align-self:flex-start; background:#f0f3f8; }
+  .a.none { background:#fff4e5; border:1px solid #f5d9a8; }
+  .meta { font-size:12px; color:var(--mute); margin-top:6px; }
+  .chip { display:inline-block; margin:4px 4px 0 0; padding:2px 9px; border-radius:99px; background:#e8edfb; color:var(--accent); font-size:12px; cursor:help; }
+  .row { display:flex; gap:8px; margin-top:10px; }
+  input[type=text], input[type=password] { flex:1; padding:9px 11px; border:1px solid var(--line); border-radius:8px; font:inherit; width:100%; }
+  button { padding:8px 14px; border:0; border-radius:8px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--mute); padding:2px 8px; border:1px solid var(--line); }
+  button.ghost.on { background:#dcfae6; color:var(--ok); border-color:#abefc6; } button.ghost.bad.on { background:#fee4e2; color:var(--bad); border-color:#fda29b; }
+  h2 { font-size:14px; margin:0 0 8px; } .doc { display:flex; justify-content:space-between; gap:6px; padding:5px 0; border-bottom:1px solid var(--line); font-size:13px; }
+  .lock { color:#b54708; font-size:12px; } .mute { color:var(--mute); font-size:12px; } .err { color:var(--bad); font-size:13px; }
+  .ex button { background:#eef2ff; color:var(--accent); font-size:12px; padding:3px 9px; border-radius:99px; margin:0 4px 4px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ragka – ask your documents</h1>
+  <p class="sub">Answers come only from the documents, with sources. If the evidence is weak it says so instead of guessing. ქართულად ან ინგლისურად.</p>
+
+  <div>
+    <div class="card">
+      <div id="chat"><div class="msg a">Ask a question in Georgian or English. Follow-ups work ("and for contractors?").</div></div>
+      <div class="ex" style="margin-top:10px">
+        <button data-q="რამდენი დღე ანაზღაურებადი შვებულება აქვს თანამშრომელს წელიწადში?">შვებულების დღეები</button>
+        <button data-q="How long must passwords be?">Password length</button>
+        <button data-q="What is the office wifi password?">Not in the documents</button>
+        <button data-q="What is the monthly range for senior engineers?">HR-only question</button>
+      </div>
+      <div class="row"><input type="text" id="q" placeholder="Your question…" autofocus><button id="ask">Ask</button></div>
+      <div id="err" class="err"></div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card" style="margin-bottom:12px">
+      <h2>Who are you?</h2>
+      <input type="password" id="key" placeholder="API key (optional)">
+      <div class="mute" style="margin-top:6px">With auth on, the key decides which documents you may see. HR-only files are invisible to everyone else, even in citations.</div>
+    </div>
+    <div class="card">
+      <h2>Documents</h2>
+      <div id="docs" class="mute">loading…</div>
+      <div class="row"><input type="file" id="file" accept=".md,.txt,.docx,.pdf" style="font-size:12px"></div>
+      <div class="row"><input type="text" id="acl" placeholder="restrict to groups (e.g. hr), blank = public" style="font-size:12px"><button id="up">Upload</button></div>
+    </div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const session = 's' + Math.random().toString(36).slice(2, 10);
+const hdr = (json) => { const h = json ? {'content-type':'application/json'} : {}; if ($('key').value) h['x-api-key'] = $('key').value; return h; };
+async function call(path, opts = {}) {
+  const r = await fetch(path, opts); const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : r.statusText); return d;
+}
+async function loadDocs() {
+  try {
+    const docs = await call('/documents', {headers: hdr()});
+    $('docs').innerHTML = docs.length ? docs.map(d => `<div class="doc"><span>${esc(d.doc_id)}${d.acl.length ? ` <span class="lock">🔒 ${esc(d.acl.join(', '))}</span>` : ''}</span><span class="mute">${d.chunks} chunks</span></div>`).join('') : 'No documents visible.';
+  } catch (e) { $('docs').textContent = e.message; }
+}
+function add(cls, html) { const d = document.createElement('div'); d.className = 'msg ' + cls; d.innerHTML = html; $('chat').appendChild(d); $('chat').scrollTop = 1e6; return d; }
+async function ask(question) {
+  if (!question.trim()) return; $('err').textContent = ''; add('q', esc(question)); $('q').value = '';
+  const wait = add('a', '…');
+  try {
+    const a = await call('/ask', {method:'POST', headers: hdr(true), body: JSON.stringify({question, session_id: session})});
+    wait.className = 'msg a' + (a.abstained ? ' none' : '');
+    const cites = a.citations.map(c => `<span class="chip" title="${esc(c.snippet)}">[${c.n}] ${esc(c.doc_id)} · ${c.score}</span>`).join('');
+    wait.innerHTML = esc(a.text) + (a.abstained ? '' : `<div>${cites}</div>`) +
+      `<div class="meta">${a.abstained ? 'No reliable source found' : 'Grounded in ' + a.citations.length + ' source(s)'}${a.contextualized ? ' · used your previous question' : ''}
+        · cosine ${a.confidence.cosine ?? '–'} · keyword coverage ${a.confidence.coverage ?? '–'}
+        <button class="ghost" data-fb="1">👍</button><button class="ghost bad" data-fb="0">👎</button></div>`;
+    wait.querySelectorAll('[data-fb]').forEach(b => b.onclick = async () => {
+      try { await call('/feedback', {method:'POST', headers: hdr(true), body: JSON.stringify({answer_id: a.id, helpful: b.dataset.fb === '1'})});
+        wait.querySelectorAll('[data-fb]').forEach(x => x.classList.remove('on')); b.classList.add('on'); } catch (e) { $('err').textContent = e.message; }
+    });
+  } catch (e) { wait.remove(); $('err').textContent = e.message; }
+}
+$('ask').onclick = () => ask($('q').value);
+$('q').onkeydown = e => { if (e.key === 'Enter') ask($('q').value); };
+document.querySelector('.ex').onclick = e => { if (e.target.dataset.q) ask(e.target.dataset.q); };
+$('key').onchange = loadDocs;
+$('up').onclick = async () => {
+  const f = $('file').files[0]; if (!f) return; const fd = new FormData(); fd.append('file', f); fd.append('acl', $('acl').value);
+  try { await call('/documents', {method:'POST', headers: hdr(), body: fd}); $('err').textContent = ''; loadDocs(); } catch (e) { $('err').textContent = e.message; }
+};
+loadDocs();
+</script>
+</body>
+</html>

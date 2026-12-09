@@ -12,6 +12,19 @@ class Chunk:
     doc_id: str
     text: str
     heading: str = ""
+    acl: tuple[str, ...] = ()        # empty = public; otherwise visible only to these groups (and admins)
+
+
+ACL_RE = re.compile(r"^\s*<!--\s*acl:\s*([^>]*?)\s*-->\s*", re.I)
+
+
+def parse_acl(text: str) -> tuple[tuple[str, ...], str]:
+    """A document may start with `<!-- acl: hr, finance -->`. Returns (groups, text without the marker)."""
+    m = ACL_RE.match(text)
+    if not m:
+        return (), text
+    groups = tuple(g.strip() for g in m.group(1).split(",") if g.strip())
+    return groups, text[m.end():]
 
 
 def split_sentences(text: str) -> list[str]:
@@ -19,7 +32,9 @@ def split_sentences(text: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
-def chunk_document(doc_id: str, text: str, max_chars: int = 400) -> list[Chunk]:
+def chunk_document(doc_id: str, text: str, max_chars: int = 400, acl: tuple[str, ...] = ()) -> list[Chunk]:
+    marker_acl, text = parse_acl(text)
+    acl = acl or marker_acl
     heading = ""
     chunks: list[Chunk] = []
     for block in re.split(r"\n\s*\n", text.strip()):
@@ -33,11 +48,11 @@ def chunk_document(doc_id: str, text: str, max_chars: int = 400) -> list[Chunk]:
         buf = ""
         for sent in split_sentences(block):
             if buf and len(buf) + len(sent) + 1 > max_chars:
-                chunks.append(Chunk(f"{doc_id}#{len(chunks)}", doc_id, buf, heading))
+                chunks.append(Chunk(f"{doc_id}#{len(chunks)}", doc_id, buf, heading, acl))
                 buf = ""
             buf = f"{buf} {sent}".strip()
         if buf:
-            chunks.append(Chunk(f"{doc_id}#{len(chunks)}", doc_id, buf, heading))
+            chunks.append(Chunk(f"{doc_id}#{len(chunks)}", doc_id, buf, heading, acl))
     return chunks
 
 

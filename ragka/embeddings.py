@@ -61,3 +61,56 @@ class SentenceTransformerEmbedder:
 
     def embed(self, texts: list[str]) -> np.ndarray:
         return np.asarray(self.model.encode(texts, normalize_embeddings=True), dtype=np.float32)
+
+
+class OllamaEmbedder:
+    """Multilingual embeddings through Ollama's /api/embed (default: bge-m3, 1024 dims, strong on Georgian
+    and cross-lingual retrieval). Works against a local server or Ollama cloud.
+
+    Covered by offline tests with a fake server; NOT yet measured against a real bge-m3 here.
+    """
+
+    def __init__(self, model: str = "bge-m3", host: str | None = None, api_key: str | None = None,
+                 transport=None, batch: int = 16, dim: int = 1024):
+        import os
+
+        self.model = model
+        self.host = (host or os.getenv("OLLAMA_HOST", "http://localhost:11434")).rstrip("/")
+        self.api_key = api_key or os.getenv("OLLAMA_API_KEY")
+        self.transport, self.batch, self.dim = transport, batch, dim
+
+    def embed(self, texts: list[str]) -> np.ndarray:
+        import httpx
+
+        if not texts:
+            return np.zeros((0, self.dim), np.float32)
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        rows: list[list[float]] = []
+        with httpx.Client(timeout=120, transport=self.transport) as client:
+            for i in range(0, len(texts), self.batch):
+                for attempt in range(3):                       # transient failures: retry with backoff
+                    r = client.post(f"{self.host}/api/embed", headers=headers,
+                                    json={"model": self.model, "input": texts[i:i + self.batch]})
+                    if r.status_code < 500 and r.status_code != 429:
+                        break
+                    import time
+                    time.sleep(0.4 * 2 ** attempt)
+                r.raise_for_status()
+                rows += r.json()["embeddings"]
+        mat = np.asarray(rows, dtype=np.float32)
+        self.dim = mat.shape[1]
+        norms = np.linalg.norm(mat, axis=1, keepdims=True)
+        return mat / np.where(norms == 0, 1, norms)
+
+
+def make_embedder(spec: str | None = None):
+    """'hashed' (default, offline) | 'ollama:<model>' | 'st:<sentence-transformers model>'."""
+    spec = spec or "hashed"
+    if spec == "hashed":
+        return HashedNgramEmbedder()
+    kind, _, name = spec.partition(":")
+    if kind == "ollama":
+        return OllamaEmbedder(name or "bge-m3")
+    if kind == "st":
+        return SentenceTransformerEmbedder(name or "intfloat/multilingual-e5-small")
+    raise ValueError(f"unknown embedder spec {spec!r}")
