@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentOps – approval console</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2430; --mute:#6b7685; --line:#e3e7ee; --accent:#2f5bea; --ok:#1a7f4b; --bad:#b42318; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui,sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:920px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:20px; margin:0 0 4px; } p.sub { color:var(--mute); margin:0 0 20px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  h2 { font-size:15px; margin:0 0 12px; }
+  label { display:block; font-size:12px; color:var(--mute); margin-bottom:4px; }
+  input, select, textarea { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:6px; font:inherit; background:#fff; }
+  .row { display:grid; grid-template-columns:1fr 140px 140px; gap:10px; margin-bottom:10px; }
+  button { padding:8px 14px; border:0; border-radius:6px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
+  button.ok { background:var(--ok); } button.no { background:var(--bad); } button:disabled { opacity:.5; }
+  .item { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:8px; }
+  .item code { display:block; white-space:pre-wrap; word-break:break-word; font-size:12.5px; color:#333; margin:6px 0 8px; }
+  .actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .actions input { width:140px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:12px; background:#eef2ff; color:var(--accent); }
+  .pill.blocked { background:#fee4e2; color:var(--bad); }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; } td,th { text-align:left; padding:5px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .mute { color:var(--mute); } .err { color:var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <h1>AgentOps approval console</h1>
+  <p class="sub">The agent only <em>requests</em> actions. A different admin approves them here. Every decision is audited.</p>
+
+  <section>
+    <h2>1. Give the agent a task</h2>
+    <div class="row">
+      <div><label>Task</label><input id="task" value="Chase all overdue invoices with a reminder email"></div>
+      <div><label>Requested by</label><input id="user" value="alice"></div>
+      <div><label>Role</label><select id="role"><option>operator</option><option>viewer</option><option>admin</option></select></div>
+    </div>
+    <button id="run">Run agent</button> <span id="runmsg" class="mute"></span>
+    <div id="runout" style="margin-top:12px"></div>
+  </section>
+
+  <section>
+    <h2>2. Pending approvals</h2>
+    <div class="actions" style="margin-bottom:10px">
+      <input id="approver" value="bob" aria-label="approver name"><span class="mute">approver (must differ from requester, role admin)</span>
+    </div>
+    <div id="pending" class="mute">Nothing waiting.</div>
+  </section>
+
+  <section>
+    <h2>3. Audit log (latest first)</h2>
+    <table><thead><tr><th>time</th><th>run</th><th>event</th><th>details</th></tr></thead><tbody id="audit"></tbody></table>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function api(path, opts) {
+  const r = await fetch(path, opts && {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(opts)});
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || r.statusText);
+  return body;
+}
+async function refresh() {
+  const pend = await api('/approvals');
+  $('pending').innerHTML = pend.length ? pend.map(p => `
+    <div class="item"><span class="pill">${esc(p.tool)}</span> <span class="mute">requested by ${esc(p.requested_by)}</span>
+      <code>${esc(JSON.stringify(p.args, null, 1))}</code>
+      <div class="actions"><button class="ok" onclick="decide('${p.id}','approve')">Approve &amp; execute</button>
+      <button class="no" onclick="decide('${p.id}','reject')">Reject</button></div></div>`).join('') : '<span class="mute">Nothing waiting.</span>';
+  const ev = (await api('/audit')).slice(-40).reverse();
+  $('audit').innerHTML = ev.map(e => {
+    const {ts, run_id, event, ...rest} = e;
+    return `<tr><td>${new Date(ts*1000).toLocaleTimeString()}</td><td class="mute">${esc(run_id)}</td>
+      <td><span class="pill ${event.includes('block')||event.includes('inject')||event.includes('loop')?'blocked':''}">${esc(event)}</span></td>
+      <td class="mute">${esc(JSON.stringify(rest))}</td></tr>`; }).join('');
+}
+async function decide(id, action) {
+  try { await api(`/approvals/${id}/${action}`, {approver:$('approver').value, role:'admin'}); }
+  catch (e) { alert(e.message); }
+  refresh();
+}
+$('run').onclick = async () => {
+  $('runmsg').textContent = 'running…'; $('runmsg').className = 'mute';
+  try {
+    const r = await api('/runs', {task:$('task').value, user:$('user').value, role:$('role').value});
+    $('runmsg').textContent = `${r.status} · ${r.steps} steps · est. $${r.cost_usd_estimate}`;
+    $('runout').innerHTML = `<div>${esc(r.final_text)}</div>` + r.blocked.map(b =>
+      `<div><span class="pill blocked">blocked</span> ${esc(b.tool)} – ${esc(b.reason)}</div>`).join('');
+  } catch (e) { $('runmsg').textContent = e.message; $('runmsg').className = 'err'; }
+  refresh();
+};
+refresh(); setInterval(refresh, 4000);
+</script>
+</body>
+</html>
