@@ -15,8 +15,12 @@ services:
     ports: ["8000:8000"]
     environment:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}     # empty = offline scripted model
+      AGENTOPS_DB: /app/data/agentops.db            # approvals, audit trail and runs survive restarts
+      AGENTOPS_STEP_DELAY: "0.3"                    # demo only: makes the live trace watchable
+      # DEMO keys only. With keys set, identity and role come from the key, never from the request body.
+      AGENTOPS_KEYS: ${AGENTOPS_KEYS:-demo-alice:alice:operator,demo-bob:bob:admin,demo-eve:eve:viewer}
       TRACE_FILE: /app/traces/agentops.jsonl
-    volumes: ["./traces:/app/traces"]
+    volumes: ["./traces:/app/traces", "agentops-data:/app/data"]
 
   ragka:
     build: .
@@ -25,5 +29,15 @@ services:
     environment:
       DATABASE_URL: postgresql://postgres:dev@db:5432/ragka
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      RAGKA_EMBEDDER: ${RAGKA_EMBEDDER:-hashed}     # e.g. ollama:bge-m3 (OLLAMA_HOST=http://host.docker.internal:11434)
+      OLLAMA_HOST: ${OLLAMA_HOST:-}
+      RAGKA_FEEDBACK: /app/data/feedback.jsonl
+      # DEMO keys only: key:user:groups. "hr" can see the HR-only document, "staff" cannot.
+      RAGKA_KEYS: ${RAGKA_KEYS:-demo-hr:maia:hr|editor,demo-staff:nika:staff}
+    volumes: ["ragka-data:/app/data"]
     depends_on:
       db: {condition: service_healthy}
+
+volumes:
+  agentops-data:
+  ragka-data:

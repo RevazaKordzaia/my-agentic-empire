@@ -128,12 +128,30 @@ class ScriptedLLM:
                     })]
                 )
 
-        # 1. Chase overdue invoices
-        if "overdue" in task and any(w in task for w in ("remind", "chase", "email", "follow up")):
+        # 1. Chase overdue invoices (English / Georgian keywords)
+        if ("overdue" in task and any(w in task for w in ("remind", "chase", "email", "follow up"))) or \
+           ("ვადაგადაცილებულ" in task and any(w in task for w in ("შეახს", "წერილ", "გაუგზავნ"))):
             return self._chase_overdue(messages)
 
+        # 1a. User asks to email an explicit address
+        m = re.search(r"email\b.*?\bto\s+([\w.+-]+@[\w-]+\.[\w.-]+)", task)
+        if m:
+            args = {"to": m.group(1), "subject": "Requested export", "body": "As requested: " + task[:300]}
+            if not self._calls_made(messages, "send_email"):
+                return LLMResponse(tool_calls=[ToolCall(_new_id(), "send_email", args)])
+            return LLMResponse(content=self._describe_write(self._tool_results(messages, "send_email")[-1], "email"))
+
+        # 1c. Direct lead status change
+        m = re.search(r"mark lead (l-\d{3}) as (qualified|nurture|disqualified)", task)
+        if m:
+            args = {"lead_id": m.group(1).upper(), "status": m.group(2), "reason": "requested by user"}
+            if not self._calls_made(messages, "update_lead_status"):
+                return LLMResponse(tool_calls=[ToolCall(_new_id(), "update_lead_status", args)])
+            return LLMResponse(content=self._describe_write(self._tool_results(messages, "update_lead_status")[-1], "lead update"))
+
         # 1b. Qualify new leads
-        if "lead" in task and any(w in task for w in ("qualif", "score", "triage", "prioriti")):
+        if ("lead" in task and any(w in task for w in ("qualif", "score", "triage", "prioriti"))) or \
+           ("ლიდ" in task and any(w in task for w in ("შეაფას", "კვალიფიც"))):
             return self._qualify_leads(messages)
 
         # 2. Refund
