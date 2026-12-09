@@ -132,6 +132,10 @@ class ScriptedLLM:
         if "overdue" in task and any(w in task for w in ("remind", "chase", "email", "follow up")):
             return self._chase_overdue(messages)
 
+        # 1b. Qualify new leads
+        if "lead" in task and any(w in task for w in ("qualif", "score", "triage", "prioriti")):
+            return self._qualify_leads(messages)
+
         # 2. Refund
         m = re.search(r"refund\s+(?:invoice\s+)?(inv-\d+)\D+?(\d+(?:\.\d+)?)", task)
         if m:
@@ -197,6 +201,23 @@ class ScriptedLLM:
         return LLMResponse(content=(
             f"Found {len(invoices)} overdue invoice(s) across {len(by_customer)} customer(s). "
             f"Prepared {len(queued)} reminder email(s) awaiting approval; {len(blocked)} blocked."))
+
+    # ---- intent 4 -------------------------------------------------------- #
+    def _qualify_leads(self, messages: list[dict]) -> LLMResponse:
+        from .leads import decide, score_lead
+        res = self._tool_results(messages, "list_leads")
+        if not res:
+            return LLMResponse(tool_calls=[ToolCall(_new_id(), "list_leads", {"status": "new"})])
+        leads = res[0].get("data") or []
+        done = {c["lead_id"] for c in self._calls_made(messages, "update_lead_status")}
+        calls = [ToolCall(_new_id(), "update_lead_status", {
+            "lead_id": l["id"], "status": decide(l),
+            "reason": f"score {score_lead(l)}/6 (size, budget, market, source)"})
+            for l in leads if l["id"] not in done]
+        if calls:
+            return LLMResponse(tool_calls=calls)
+        queued = [r for r in self._tool_results(messages, "update_lead_status") if r.get("status") == "pending_approval"]
+        return LLMResponse(content=f"Scored {len(leads)} new lead(s); {len(queued)} status change(s) awaiting approval.")
 
     @staticmethod
     def _describe_write(res: dict, what: str) -> str:

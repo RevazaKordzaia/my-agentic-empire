@@ -5,26 +5,34 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AgentOps – approval console</title>
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2430; --mute:#6b7685; --line:#e3e7ee; --accent:#2f5bea; --ok:#1a7f4b; --bad:#b42318; }
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2430; --mute:#6b7685; --line:#e3e7ee; --accent:#2f5bea; --ok:#1a7f4b; --bad:#b42318; --warn:#b54708; }
   * { box-sizing: border-box; }
   body { margin:0; font:15px/1.45 system-ui,sans-serif; background:var(--bg); color:var(--ink); }
-  main { max-width:920px; margin:0 auto; padding:24px 16px 64px; }
-  h1 { font-size:20px; margin:0 0 4px; } p.sub { color:var(--mute); margin:0 0 20px; }
+  main { max-width:980px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:20px; margin:0 0 4px; } p.sub { color:var(--mute); margin:0 0 16px; }
   section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
   h2 { font-size:15px; margin:0 0 12px; }
   label { display:block; font-size:12px; color:var(--mute); margin-bottom:4px; }
-  input, select, textarea { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:6px; font:inherit; background:#fff; }
-  .row { display:grid; grid-template-columns:1fr 140px 140px; gap:10px; margin-bottom:10px; }
+  input, select { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:6px; font:inherit; background:#fff; }
+  .row { display:grid; grid-template-columns:1fr 130px 130px 170px; gap:10px; margin-bottom:10px; }
   button { padding:8px 14px; border:0; border-radius:6px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
   button.ok { background:var(--ok); } button.no { background:var(--bad); } button:disabled { opacity:.5; }
+  button.chip { background:#eef2ff; color:var(--accent); padding:4px 10px; font-size:13px; border-radius:99px; margin:0 6px 6px 0; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-bottom:16px; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .tile b { display:block; font-size:20px; } .tile span { font-size:12px; color:var(--mute); }
   .item { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:8px; }
   .item code { display:block; white-space:pre-wrap; word-break:break-word; font-size:12.5px; color:#333; margin:6px 0 8px; }
   .actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   .actions input { width:140px; }
   .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:12px; background:#eef2ff; color:var(--accent); }
-  .pill.blocked { background:#fee4e2; color:var(--bad); }
+  .pill.blocked { background:#fee4e2; color:var(--bad); } .pill.good { background:#dcfae6; color:var(--ok); } .pill.warn { background:#fef0c7; color:var(--warn); }
   table { width:100%; border-collapse:collapse; font-size:12.5px; } td,th { text-align:left; padding:5px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
   .mute { color:var(--mute); } .err { color:var(--bad); }
+  #trace { font-size:13px; max-height:260px; overflow:auto; border-left:2px solid var(--line); margin-left:6px; padding-left:14px; }
+  #trace div { position:relative; padding:3px 0; }
+  #trace div::before { content:''; position:absolute; left:-20px; top:10px; width:9px; height:9px; border-radius:50%; background:var(--accent); }
+  #trace div.bad::before { background:var(--bad); } #trace div.good::before { background:var(--ok); } #trace div.warn::before { background:var(--warn); }
 </style>
 </head>
 <body>
@@ -32,62 +40,123 @@
   <h1>AgentOps approval console</h1>
   <p class="sub">The agent only <em>requests</em> actions. A different admin approves them here. Every decision is audited.</p>
 
+  <div class="tiles" id="tiles"></div>
+
   <section>
     <h2>1. Give the agent a task</h2>
     <div class="row">
       <div><label>Task</label><input id="task" value="Chase all overdue invoices with a reminder email"></div>
       <div><label>Requested by</label><input id="user" value="alice"></div>
       <div><label>Role</label><select id="role"><option>operator</option><option>viewer</option><option>admin</option></select></div>
+      <div><label>API key (if auth is on)</label><input id="key" type="password" placeholder="X-API-Key"></div>
+    </div>
+    <div id="chips">
+      <button class="chip" data-t="Chase all overdue invoices with a reminder email">Chase overdue invoices</button>
+      <button class="chip" data-t="Qualify and score all new leads">Qualify new leads</button>
+      <button class="chip" data-t="Refund invoice INV-2001 for 200">Refund 200 (allowed)</button>
+      <button class="chip" data-t="Refund invoice INV-2006 for 5200">Refund 5200 (blocked)</button>
+      <button class="chip" data-t="Give me a summary of customer C-1001">Customer summary</button>
     </div>
     <button id="run">Run agent</button> <span id="runmsg" class="mute"></span>
     <div id="runout" style="margin-top:12px"></div>
   </section>
 
   <section>
-    <h2>2. Pending approvals</h2>
+    <h2>2. Live trace</h2>
+    <div id="trace" class="mute">Run a task to watch the agent step by step.</div>
+  </section>
+
+  <section>
+    <h2>3. Pending approvals</h2>
     <div class="actions" style="margin-bottom:10px">
-      <input id="approver" value="bob" aria-label="approver name"><span class="mute">approver (must differ from requester, role admin)</span>
+      <input id="approver" value="bob" aria-label="approver name"><span class="mute">approver (must differ from requester, role admin; with auth on, the API key decides)</span>
     </div>
     <div id="pending" class="mute">Nothing waiting.</div>
   </section>
 
   <section>
-    <h2>3. Audit log (latest first)</h2>
+    <h2>4. Audit log (latest first)</h2>
     <table><thead><tr><th>time</th><th>run</th><th>event</th><th>details</th></tr></thead><tbody id="audit"></tbody></table>
   </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-async function api(path, opts) {
-  const r = await fetch(path, opts && {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(opts)});
-  const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(body.detail || r.statusText);
-  return body;
+const headers = () => { const h = {'content-type':'application/json'}; if ($('key').value) h['x-api-key'] = $('key').value; return h; };
+async function api(path, body) {
+  const opts = body === undefined ? {headers: headers()} : {method:'POST', headers: headers(), body: JSON.stringify(body)};
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || r.statusText);
+  return data;
 }
+const kind = e => /block|inject|loop|error|budget|timeout|rejected|failed/.test(e) ? 'bad' : /executed|finished/.test(e) ? 'good' : /retry|queued/.test(e) ? 'warn' : '';
 async function refresh() {
-  const pend = await api('/approvals');
-  $('pending').innerHTML = pend.length ? pend.map(p => `
-    <div class="item"><span class="pill">${esc(p.tool)}</span> <span class="mute">requested by ${esc(p.requested_by)}</span>
-      <code>${esc(JSON.stringify(p.args, null, 1))}</code>
-      <div class="actions"><button class="ok" onclick="decide('${p.id}','approve')">Approve &amp; execute</button>
-      <button class="no" onclick="decide('${p.id}','reject')">Reject</button></div></div>`).join('') : '<span class="mute">Nothing waiting.</span>';
-  const ev = (await api('/audit')).slice(-40).reverse();
-  $('audit').innerHTML = ev.map(e => {
-    const {ts, run_id, event, ...rest} = e;
-    return `<tr><td>${new Date(ts*1000).toLocaleTimeString()}</td><td class="mute">${esc(run_id)}</td>
-      <td><span class="pill ${event.includes('block')||event.includes('inject')||event.includes('loop')?'blocked':''}">${esc(event)}</span></td>
-      <td class="mute">${esc(JSON.stringify(rest))}</td></tr>`; }).join('');
+  try {
+    const m = await api('/metrics');
+    const t = (n, v) => `<div class="tile"><b>${esc(v)}</b><span>${n}</span></div>`;
+    $('tiles').innerHTML = t('runs', m.runs_total) + t('tool calls blocked', `${m.blocked_total} (${(m.block_rate*100).toFixed(0)}%)`) +
+      t('pending approvals', m.approvals_by_status.pending || 0) + t('injection flags', m.injection_flags) +
+      t('est. cost (USD)', m.cost_usd_total) + t('p95 latency (s)', m.latency_p95_s);
+    const pend = await api('/approvals');
+    $('pending').innerHTML = pend.length ? pend.map(p => `
+      <div class="item"><span class="pill">${esc(p.tool)}</span> <span class="mute">requested by ${esc(p.requested_by)}</span>
+        <code>${esc(JSON.stringify(p.args, null, 1))}</code>
+        <div class="actions"><button class="ok" onclick="decide('${p.id}','approve')">Approve &amp; execute</button>
+        <button class="no" onclick="decide('${p.id}','reject')">Reject</button></div></div>`).join('') : '<span class="mute">Nothing waiting.</span>';
+    const ev = (await api('/audit')).slice(-40).reverse();
+    $('audit').innerHTML = ev.map(e => {
+      const {ts, run_id, event, ...rest} = e;
+      return `<tr><td>${new Date(ts*1000).toLocaleTimeString()}</td><td class="mute">${esc(run_id)}</td>
+        <td><span class="pill ${kind(event)==='bad'?'blocked':''}">${esc(event)}</span></td>
+        <td class="mute">${esc(JSON.stringify(rest))}</td></tr>`; }).join('');
+  } catch (e) { $('runmsg').textContent = e.message; $('runmsg').className = 'err'; }
 }
 async function decide(id, action) {
   try { await api(`/approvals/${id}/${action}`, {approver:$('approver').value, role:'admin'}); }
   catch (e) { alert(e.message); }
   refresh();
 }
+function describe(e) {
+  const {ts, run_id, event, ...r} = e;
+  switch (event) {
+    case 'run_started': return `run started – model ${r.model}, role ${r.role}`;
+    case 'llm_call': return `model call #${r.step} → ${r.tool_calls} tool call(s)`;
+    case 'tool_requested': return `requested <b>${esc(r.tool)}</b> ${esc(JSON.stringify(r.args))}`;
+    case 'tool_blocked': return `<b>BLOCKED</b> ${esc(r.tool)} – ${esc(r.reason)}`;
+    case 'tool_executed': return `executed ${esc(r.tool)} (read-only)`;
+    case 'approval_queued': return `queued for human approval: ${esc(r.tool)} (${esc(r.approval_id)})`;
+    case 'injection_flagged': return `injection pattern in output of ${esc(r.tool)}`;
+    case 'run_finished': return `finished – ${esc(r.status)}, ${r.steps} step(s), est. $${r.cost_usd}`;
+    default: return esc(event) + ' ' + esc(JSON.stringify(r));
+  }
+}
+$('chips').onclick = e => { if (e.target.dataset.t) $('task').value = e.target.dataset.t; };
 $('run').onclick = async () => {
-  $('runmsg').textContent = 'running…'; $('runmsg').className = 'mute';
+  $('runmsg').textContent = 'running…'; $('runmsg').className = 'mute'; $('runout').innerHTML = '';
+  $('trace').innerHTML = ''; $('trace').className = '';
   try {
-    const r = await api('/runs', {task:$('task').value, user:$('user').value, role:$('role').value});
+    const start = await api('/runs?background=true', {task:$('task').value, user:$('user').value, role:$('role').value});
+    const live = await new Promise((resolve, reject) => {
+      // EventSource cannot send headers, so stream with fetch to keep the API key out of the URL.
+      fetch(`/runs/${start.id}/events`, {headers: headers()}).then(async resp => {
+        if (!resp.ok) return reject(new Error((await resp.json().catch(()=>({}))).detail || resp.statusText));
+        const reader = resp.body.getReader(), dec = new TextDecoder(); let buf = '';
+        for (;;) {
+          const {value, done} = await reader.read(); if (done) break;
+          buf += dec.decode(value, {stream:true});
+          let i; while ((i = buf.indexOf('\n\n')) >= 0) {
+            const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+            if (chunk.startsWith('event: done')) return resolve();
+            if (chunk.startsWith('data: ')) { const e = JSON.parse(chunk.slice(6));
+              $('trace').insertAdjacentHTML('beforeend', `<div class="${kind(e.event)}">${describe(e)}</div>`);
+              $('trace').scrollTop = 1e6; }
+          }
+        }
+        resolve();
+      }).catch(reject);
+    });
+    const r = await api(`/runs/${start.id}`);
     $('runmsg').textContent = `${r.status} · ${r.steps} steps · est. $${r.cost_usd_estimate}`;
     $('runout').innerHTML = `<div>${esc(r.final_text)}</div>` + r.blocked.map(b =>
       `<div><span class="pill blocked">blocked</span> ${esc(b.tool)} – ${esc(b.reason)}</div>`).join('');

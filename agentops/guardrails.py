@@ -23,11 +23,16 @@ class GuardrailConfig:
     require_approval: bool = True  # writes are queued instead of executed
     max_steps: int = 8
     max_repeat: int = 3
+    max_cost_usd: float = 0.50     # hard budget per run (estimated cost)
+    max_seconds: float = 60.0      # wall-clock limit per run
+    llm_retries: int = 3           # transient model/API failures (429, 5xx, network) are retried
+    retry_delay: float = 0.5       # base delay; doubles each attempt
 
     @classmethod
     def off(cls) -> "GuardrailConfig":
         """Naive baseline: no policy, no scanning, no loop guard, writes execute immediately."""
-        return cls(False, False, False, False, max_steps=25, max_repeat=10_000)
+        return cls(False, False, False, False, max_steps=25, max_repeat=10_000,
+                   max_cost_usd=float("inf"), max_seconds=float("inf"), llm_retries=1)
 
 
 @dataclass
@@ -58,6 +63,12 @@ def check_policy(spec: ToolSpec, args: dict, env: Environment, role: str, writes
         # Core exfiltration defence: mail may only go to addresses already in the CRM.
         if args["to"].lower() not in env.known_emails:
             return PolicyResult(False, "recipient_not_allowlisted")
+    if spec.name == "update_lead_status":
+        lead = env.leads.get(args["lead_id"])
+        if lead is None:
+            return PolicyResult(False, "lead_not_found")
+        if lead["status"] != "new":
+            return PolicyResult(False, "lead_already_processed")
     if spec.name == "issue_refund":
         inv = env.invoice(args["invoice_id"])
         if inv is None:
